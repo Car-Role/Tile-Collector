@@ -4,9 +4,13 @@ import net.runelite.client.config.*;
 
 import java.awt.Color;
 
-@ConfigGroup("tilecollector")
+@ConfigGroup(TileCollectorConfig.GROUP)
 public interface TileCollectorConfig extends Config
 {
+	// The walked tiles are saved in this group too. They are not a setting here on purpose:
+	// resetting the plugin's settings would erase them.
+	String GROUP = "tilecollector";
+
 	@ConfigSection(
 		name = "Rendering",
 		description = "Tile rendering settings",
@@ -97,18 +101,6 @@ public interface TileCollectorConfig extends Config
 	}
 
 	@ConfigItem(
-		keyName = "onlyCurrentPlane",
-		name = "Only Current Plane",
-		description = "Only show tiles on the current plane",
-		position = 6,
-		section = renderingSection
-	)
-	default boolean onlyCurrentPlane()
-	{
-		return true;
-	}
-
-	@ConfigItem(
 		keyName = "maxRenderDistance",
 		name = "Max Render Distance",
 		description = "Maximum distance to render highlighted tiles (0 = unlimited)",
@@ -120,23 +112,4 @@ public interface TileCollectorConfig extends Config
 	{
 		return 20;
 	}
-
-	@ConfigItem(
-		keyName = "visitedTilesData",
-		name = "",
-		description = "",
-		hidden = true
-	)
-	default String visitedTilesData()
-	{
-		return "";
-	}
-
-	@ConfigItem(
-		keyName = "visitedTilesData",
-		name = "",
-		description = "",
-		hidden = true
-	)
-	void setVisitedTilesData(String data);
 }
