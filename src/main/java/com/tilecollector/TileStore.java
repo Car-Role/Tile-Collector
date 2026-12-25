@@ -6,10 +6,12 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.Base64;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
-import java.util.TreeMap;
-import java.util.zip.GZIPInputStream;
-import java.util.zip.GZIPOutputStream;
+import java.util.Set;
+import java.util.zip.DeflaterOutputStream;
+import java.util.zip.InflaterInputStream;
 import net.runelite.api.coords.WorldPoint;
 
 /**
@@ -23,9 +25,9 @@ class TileStore
 	private static final int REGION_MASK = REGION_SIZE - 1;
 
 	// region id and plane -> a row of 64 bits for each x in the region
-	private final Map<Integer, long[]> regions = new TreeMap<>();
+	private final Map<Integer, long[]> regions = new HashMap<>();
+	private final Set<Integer> changed = new HashSet<>();
 	private int size;
-	private boolean dirty;
 
 	/**
 	 * @return whether the tile is new
@@ -41,7 +43,7 @@ class TileStore
 		}
 		rows[row] |= bit;
 		size++;
-		dirty = true;
+		changed.add(key(tile));
 		return true;
 	}
 
@@ -59,37 +61,35 @@ class TileStore
 	synchronized void clear()
 	{
 		regions.clear();
+		changed.clear();
 		size = 0;
-		dirty = false;
 	}
 
 	/**
-	 * @return the encoded tiles, or null if nothing changed since the last call
+	 * Regions are saved one by one, so that two clients on the same profile only write the
+	 * regions they walked in, and don't undo each other's progress elsewhere.
+	 *
+	 * @return the regions that changed since the last call, by name
 	 */
-	synchronized String encodeIfChanged()
+	synchronized Map<String, String> encodeChanged()
 	{
-		if (!dirty)
+		Map<String, String> encoded = new HashMap<>();
+		for (int key : changed)
 		{
-			return null;
+			encoded.put((key >> 2) + "_" + (key & 3), encode(regions.get(key)));
 		}
-		String encoded = encode();
-		dirty = false;
+		changed.clear();
 		return encoded;
 	}
 
-	private String encode()
+	private static String encode(long[] rows)
 	{
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-		try (DataOutputStream out = new DataOutputStream(new GZIPOutputStream(bytes)))
+		try (DataOutputStream out = new DataOutputStream(new DeflaterOutputStream(bytes)))
 		{
-			out.writeInt(regions.size());
-			for (Map.Entry<Integer, long[]> region : regions.entrySet())
+			for (long row : rows)
 			{
-				out.writeInt(region.getKey());
-				for (long row : region.getValue())
-				{
-					out.writeLong(row);
-				}
+				out.writeLong(row);
 			}
 		}
 		catch (IOException e)
@@ -100,45 +100,33 @@ class TileStore
 	}
 
 	/**
-	 * Adds the tiles of an encoded store. Nothing is added if the data can't be read.
+	 * Adds a region that {@link #encodeChanged()} returned. Nothing is added if it can't be read.
 	 */
-	synchronized void addEncoded(String encoded) throws IOException
+	synchronized void addEncoded(String name, String encoded) throws IOException
 	{
-		Map<Integer, long[]> read = new TreeMap<>();
-		try (DataInputStream in = new DataInputStream(new GZIPInputStream(
+		int key;
+		long[] rows = new long[REGION_SIZE];
+		try (DataInputStream in = new DataInputStream(new InflaterInputStream(
 			new ByteArrayInputStream(Base64.getDecoder().decode(encoded)))))
 		{
-			int count = in.readInt();
-			for (int i = 0; i < count; i++)
+			String[] parts = name.split("_");
+			key = Integer.parseInt(parts[0]) << 2 | Integer.parseInt(parts[1]);
+			for (int row = 0; row < REGION_SIZE; row++)
 			{
-				int key = in.readInt();
-				long[] rows = new long[REGION_SIZE];
-				for (int row = 0; row < REGION_SIZE; row++)
-				{
-					rows[row] = in.readLong();
-				}
-				read.put(key, rows);
+				rows[row] = in.readLong();
 			}
 		}
-		catch (IllegalArgumentException e)
+		catch (IllegalArgumentException | ArrayIndexOutOfBoundsException e)
 		{
 			throw new IOException(e);
 		}
 
-		read.forEach((key, rows) ->
+		long[] own = regions.computeIfAbsent(key, k -> new long[REGION_SIZE]);
+		for (int row = 0; row < REGION_SIZE; row++)
 		{
-			long[] own = regions.computeIfAbsent(key, k -> new long[REGION_SIZE]);
-			for (int row = 0; row < REGION_SIZE; row++)
-			{
-				long added = rows[row] & ~own[row];
-				if (added != 0)
-				{
-					own[row] |= added;
-					size += Long.bitCount(added);
-					dirty = true;
-				}
-			}
-		});
+			size += Long.bitCount(rows[row] & ~own[row]);
+			own[row] |= rows[row];
+		}
 	}
 
 	/**
@@ -171,6 +159,6 @@ class TileStore
 
 	private static int key(WorldPoint tile)
 	{
-		return tile.getX() >> REGION_BITS << 16 | tile.getY() >> REGION_BITS << 2 | tile.getPlane();
+		return tile.getRegionID() << 2 | tile.getPlane();
 	}
 }

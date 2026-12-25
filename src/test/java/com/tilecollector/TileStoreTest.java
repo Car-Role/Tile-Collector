@@ -2,12 +2,12 @@ package com.tilecollector;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import net.runelite.api.coords.WorldPoint;
@@ -28,7 +28,11 @@ public class TileStoreTest
 		}
 
 		TileStore loaded = new TileStore();
-		loaded.addEncoded(store.encodeIfChanged());
+		for (Map.Entry<String, String> region : store.encodeChanged().entrySet())
+		{
+			loaded.addEncoded(region.getKey(), region.getValue());
+		}
+		assertTrue(loaded.encodeChanged().isEmpty());
 		assertEquals(expected.size(), loaded.size());
 		for (WorldPoint tile : expected)
 		{
@@ -47,11 +51,24 @@ public class TileStoreTest
 	}
 
 	@Test
-	public void largeCollectionStaysBelowSyncLimit()
+	public void savesOnlyChangedRegions()
+	{
+		TileStore store = new TileStore();
+		assertTrue(store.encodeChanged().isEmpty());
+		store.add(new WorldPoint(3200, 3200, 0));
+		store.add(new WorldPoint(3264, 3200, 1));
+		assertEquals(2, store.encodeChanged().size());
+		store.add(new WorldPoint(3200, 3200, 0));
+		assertTrue(store.encodeChanged().isEmpty());
+		store.add(new WorldPoint(3201, 3200, 0));
+		assertEquals(Collections.singleton("12850_0"), store.encodeChanged().keySet());
+	}
+
+	@Test
+	public void regionsStaySmall()
 	{
 		// RuneLite's servers have refused config values of 262,144 characters or more
 		TileStore store = new TileStore();
-		StringBuilder legacy = new StringBuilder();
 		Random random = new Random(1);
 		for (int x = 2944; x < 3344; x++)
 		{
@@ -60,38 +77,31 @@ public class TileStoreTest
 				if (random.nextInt(4) != 0)
 				{
 					store.add(new WorldPoint(x, y, 0));
-					legacy.append(x).append(',').append(y).append(",0;");
 				}
 			}
 		}
 		assertTrue(store.size() > 100_000);
-		assertTrue(legacy.length() > 1_000_000);
-		assertTrue(store.encodeIfChanged().length() < 40_000);
-	}
-
-	@Test
-	public void savesOnlyAfterAChange()
-	{
-		TileStore store = new TileStore();
-		assertNull(store.encodeIfChanged());
-		store.add(new WorldPoint(1, 2, 0));
-		assertNotNull(store.encodeIfChanged());
-		store.add(new WorldPoint(1, 2, 0));
-		assertNull(store.encodeIfChanged());
+		int total = 0;
+		for (String region : store.encodeChanged().values())
+		{
+			assertTrue(region.length() < 1_000);
+			total += region.length();
+		}
+		assertTrue(total < 50_000);
 	}
 
 	@Test
 	public void damagedDataAddsNothing()
 	{
 		TileStore store = new TileStore();
-		store.add(new WorldPoint(1, 2, 0));
-		String half = store.encodeIfChanged().substring(0, 20);
-		for (String bad : new String[]{"", "not base64!", half})
+		store.add(new WorldPoint(3200, 3200, 0));
+		String half = store.encodeChanged().get("12850_0").substring(0, 8);
+		for (String[] bad : new String[][]{{"1_0", ""}, {"1_0", "not base64!"}, {"1_0", half}, {"x", half}, {"1", half}})
 		{
 			try
 			{
-				store.addEncoded(bad);
-				fail(bad);
+				store.addEncoded(bad[0], bad[1]);
+				fail(bad[0] + " " + bad[1]);
 			}
 			catch (IOException expected)
 			{

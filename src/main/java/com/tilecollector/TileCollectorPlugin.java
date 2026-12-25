@@ -36,8 +36,8 @@ public class TileCollectorPlugin extends Plugin
 {
 	// Saved by versions up to 1.0. Still read, and never changed, so no progress is lost
 	private static final String LEGACY_TILES_KEY = "visitedTilesData";
-	private static final String TILES_KEY = "visitedTiles";
-	private static final String UNREADABLE_TILES_KEY = "visitedTilesUnreadable";
+	private static final String REGION_KEY_PREFIX = "tiles_";
+	private static final String UNREADABLE_KEY_PREFIX = "unreadableTiles_";
 
 	// How often to look for tiles that opened up, for example behind a door
 	private static final int SCAN_INTERVAL_TICKS = 5;
@@ -72,6 +72,7 @@ public class TileCollectorPlugin extends Plugin
 
 	private WorldPoint lastPosition;
 	private int ticksSinceScan;
+	private long loadedProfile;
 	private TileCollectorPanel panel;
 	private NavigationButton navButton;
 
@@ -123,10 +124,31 @@ public class TileCollectorPlugin extends Plugin
 	@Subscribe
 	public void onGameStateChanged(GameStateChanged event)
 	{
+		// Keep the last position: the scene also reloads in the middle of a run
 		if (event.getGameState() != GameState.LOGGED_IN)
 		{
-			leaveScene();
+			reachableArea.clear();
+			return;
 		}
+
+		// Don't wait for the next tick, or the highlights blink at every scene load
+		Player player = client.getLocalPlayer();
+		if (player != null && player.getWorldView().isTopLevel())
+		{
+			WorldView worldView = player.getWorldView();
+			WorldPoint position = player.getWorldLocation();
+			int sceneX = position.getX() - worldView.getBaseX();
+			int sceneY = position.getY() - worldView.getBaseY();
+			if (isInScene(sceneX, sceneY))
+			{
+				updateArea(worldView, sceneX, sceneY, position.getPlane());
+			}
+		}
+	}
+
+	private static boolean isInScene(int sceneX, int sceneY)
+	{
+		return sceneX >= 0 && sceneY >= 0 && sceneX < Constants.SCENE_SIZE && sceneY < Constants.SCENE_SIZE;
 	}
 
 	@Subscribe
@@ -150,7 +172,7 @@ public class TileCollectorPlugin extends Plugin
 		int plane = position.getPlane();
 		int sceneX = position.getX() - worldView.getBaseX();
 		int sceneY = position.getY() - worldView.getBaseY();
-		if (sceneX < 0 || sceneY < 0 || sceneX >= Constants.SCENE_SIZE || sceneY >= Constants.SCENE_SIZE)
+		if (!isInScene(sceneX, sceneY))
 		{
 			return;
 		}
@@ -249,9 +271,34 @@ public class TileCollectorPlugin extends Plugin
 		panel.update(visitedTiles.size(), walked, total);
 	}
 
-	private void loadVisitedTiles()
+	// Loading and saving happen on different threads. A save in the middle of a load would
+	// write an incomplete collection, so they exclude each other.
+	private synchronized void loadVisitedTiles()
 	{
 		visitedTiles.clear();
+		loadedProfile = configManager.getProfile().getId();
+
+		String prefix = TileCollectorConfig.GROUP + "." + REGION_KEY_PREFIX;
+		for (String key : configManager.getConfigurationKeys(prefix))
+		{
+			String region = key.substring(prefix.length());
+			String saved = configManager.getConfiguration(TileCollectorConfig.GROUP, REGION_KEY_PREFIX + region);
+			if (saved == null)
+			{
+				continue;
+			}
+
+			try
+			{
+				visitedTiles.addEncoded(region, saved);
+			}
+			catch (IOException e)
+			{
+				// Keep a copy, because the next save of the region replaces it
+				log.error("Saved tiles of region {} could not be read", region, e);
+				configManager.setConfiguration(TileCollectorConfig.GROUP, UNREADABLE_KEY_PREFIX + region, saved);
+			}
+		}
 
 		String legacy = configManager.getConfiguration(TileCollectorConfig.GROUP, LEGACY_TILES_KEY);
 		if (legacy != null)
@@ -262,31 +309,19 @@ public class TileCollectorPlugin extends Plugin
 				log.warn("Skipped {} saved tiles that could not be read", unreadable);
 			}
 		}
-
-		String saved = configManager.getConfiguration(TileCollectorConfig.GROUP, TILES_KEY);
-		if (saved != null)
-		{
-			try
-			{
-				visitedTiles.addEncoded(saved);
-			}
-			catch (IOException e)
-			{
-				// Keep a copy, because the next save replaces it
-				log.error("Saved tiles could not be read", e);
-				configManager.setConfiguration(TileCollectorConfig.GROUP, UNREADABLE_TILES_KEY, saved);
-			}
-		}
 	}
 
-	private void saveVisitedTiles()
+	private synchronized void saveVisitedTiles()
 	{
-		String encoded = visitedTiles.encodeIfChanged();
-		if (encoded != null)
+		// While RuneLite switches profiles, the config is already the new profile's and the
+		// tiles are still the old one's
+		if (configManager.getProfile().getId() != loadedProfile)
 		{
-			configManager.setConfiguration(TileCollectorConfig.GROUP, TILES_KEY, encoded);
-			log.debug("Saved {} tiles", visitedTiles.size());
+			return;
 		}
+
+		visitedTiles.encodeChanged().forEach((region, encoded) ->
+			configManager.setConfiguration(TileCollectorConfig.GROUP, REGION_KEY_PREFIX + region, encoded));
 	}
 
 	@Provides

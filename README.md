@@ -61,7 +61,7 @@ The plugin intelligently handles:
 - **Flood-fill reachability**: Uses BFS algorithm to find all tiles reachable from player position
 - **Collision detection**: Respects OSRS collision flags (walls, objects, terrain)
 - **Accumulated discovery**: Tiles from multiple scan positions are combined for full coverage
-- **Compact saves**: One bit per tile, compressed, written whenever RuneLite saves its settings. Resetting the plugin's settings does not erase your tiles. Tiles saved by version 1.0 are still counted
+- **Compact saves**: One bit per tile, compressed and split by map region, written whenever RuneLite saves its settings. Resetting the plugin's settings does not erase your tiles. Tiles saved by version 1.0 are still counted, including instance tiles that it counted more than once
 - **Estimated ~1.2 million walkable tiles** in OSRS (surface, dungeons, instances)
 
 
