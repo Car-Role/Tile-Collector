@@ -1,6 +1,5 @@
 package com.tilecollector;
 
-import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.PluginPanel;
 
@@ -8,13 +7,10 @@ import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
 
-@Slf4j
 public class TileCollectorPanel extends PluginPanel
 {
-	private final TileCollectorPlugin plugin;
-
 	private final JLabel totalVisitedLabel = new JLabel();
-	private final JLabel totalWalkableLabel = new JLabel();
+	private final JLabel areaLabel = new JLabel();
 	private final JLabel currentLevelLabel = new JLabel();
 	private final JLabel nextLevelLabel = new JLabel();
 	private final JProgressBar levelProgressBar = new JProgressBar();
@@ -48,10 +44,9 @@ public class TileCollectorPanel extends PluginPanel
 		11805606, 13034431, 14391160
 	};
 
-	public TileCollectorPanel(TileCollectorPlugin plugin, TileCollectorConfig config)
+	public TileCollectorPanel()
 	{
 		super(false);
-		this.plugin = plugin;
 
 		setBackground(ColorScheme.DARK_GRAY_COLOR);
 		setLayout(new BorderLayout());
@@ -111,16 +106,16 @@ public class TileCollectorPanel extends PluginPanel
 		JSeparator separator2 = new JSeparator();
 		statsPanel.add(separator2, gbc);
 
-		// Total walkable in world
+		// Walked in the loaded area
 		gbc.gridy++;
-		JLabel walkableTitleLabel = new JLabel("Total Walkable in World:");
-		walkableTitleLabel.setForeground(Color.WHITE);
-		statsPanel.add(walkableTitleLabel, gbc);
+		JLabel areaTitleLabel = new JLabel("Tiles Walked Nearby:");
+		areaTitleLabel.setForeground(Color.WHITE);
+		statsPanel.add(areaTitleLabel, gbc);
 
 		gbc.gridy++;
-		totalWalkableLabel.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-		totalWalkableLabel.setFont(new Font("Arial", Font.BOLD, 14));
-		statsPanel.add(totalWalkableLabel, gbc);
+		areaLabel.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+		areaLabel.setFont(new Font("Arial", Font.BOLD, 14));
+		statsPanel.add(areaLabel, gbc);
 
 		gbc.gridy++;
 		JSeparator separator3 = new JSeparator();
@@ -139,18 +134,15 @@ public class TileCollectorPanel extends PluginPanel
 		statsPanel.add(levelProgressBar, gbc);
 
 		add(statsPanel, BorderLayout.CENTER);
-
-		// Initial update
-		update();
 	}
 
-	public void update()
+	/**
+	 * @param areaWalked tiles walked in the loaded area
+	 * @param areaTotal tiles that can be walked to in the loaded area, 0 if unknown
+	 */
+	void update(int tilesWalked, int areaWalked, int areaTotal)
 	{
 		SwingUtilities.invokeLater(() -> {
-			int tilesWalked = plugin.getVisitedTiles().size();
-			
-			// Convert tiles to XP: each tile = ~29 XP
-			// Formula: tiles × XP_PER_TILE = tiles × (13,034,431 / 450,000)
 			int currentXP = (int) (tilesWalked * XP_PER_TILE);
 			
 			// Calculate current level
@@ -166,7 +158,8 @@ public class TileCollectorPanel extends PluginPanel
 			// Update labels
 			currentLevelLabel.setText(String.format("Level %d", currentLevel));
 			totalVisitedLabel.setText(String.format("%,d / %,d", tilesWalked, ESTIMATED_TOTAL_TILES));
-			totalWalkableLabel.setText(String.format("%,d tiles (estimated)", ESTIMATED_TOTAL_TILES));
+			areaLabel.setText(areaTotal == 0 ? "-"
+				: String.format("%,d / %,d (%d%%)", areaWalked, areaTotal, areaWalked * 100L / areaTotal));
 			
 			if (currentLevel < 99)
 			{
@@ -185,7 +178,7 @@ public class TileCollectorPanel extends PluginPanel
 		});
 	}
 	
-	private int getLevelForXP(int xp)
+	static int getLevelForXP(int xp)
 	{
 		for (int level = 98; level >= 0; level--)
 		{

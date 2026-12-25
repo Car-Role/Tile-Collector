@@ -1,14 +1,21 @@
 package com.tilecollector;
 
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Graphics2D;
+import java.awt.Polygon;
+import javax.inject.Inject;
 import net.runelite.api.Client;
+import net.runelite.api.Constants;
 import net.runelite.api.Perspective;
 import net.runelite.api.Player;
+import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
-import net.runelite.client.ui.overlay.*;
-
-import javax.inject.Inject;
-import java.awt.*;
+import net.runelite.client.ui.overlay.Overlay;
+import net.runelite.client.ui.overlay.OverlayLayer;
+import net.runelite.client.ui.overlay.OverlayPosition;
 
 public class TileCollectorOverlay extends Overlay
 {
@@ -29,81 +36,59 @@ public class TileCollectorOverlay extends Overlay
 	@Override
 	public Dimension render(Graphics2D graphics)
 	{
-		// Potato Mode: Skip all rendering to save resources
-		if (config.potatoMode())
+		Color fill = config.fillTiles() ? config.highlightColor() : null;
+		Color border = config.showBorder() ? config.borderColor() : null;
+		Player player = client.getLocalPlayer();
+		if (config.potatoMode() || player == null || fill == null && border == null)
 		{
 			return null;
 		}
 
-		Player localPlayer = client.getLocalPlayer();
-		if (localPlayer == null)
+		WorldView worldView = player.getWorldView();
+		LocalPoint location = player.getLocalLocation();
+		if (!worldView.isTopLevel() || location == null || !plugin.getReachableArea().isFor(worldView, worldView.getPlane()))
 		{
 			return null;
 		}
 
-		WorldPoint playerLocation = localPlayer.getWorldLocation();
-		if (playerLocation == null)
+		graphics.setStroke(new BasicStroke(config.borderWidth()));
+
+		// Only look at tiles in range, instead of measuring the distance to every tile
+		int range = config.maxRenderDistance() > 0 ? config.maxRenderDistance() : Constants.SCENE_SIZE;
+		int minX = Math.max(0, location.getSceneX() - range);
+		int maxX = Math.min(Constants.SCENE_SIZE - 1, location.getSceneX() + range);
+		int minY = Math.max(0, location.getSceneY() - range);
+		int maxY = Math.min(Constants.SCENE_SIZE - 1, location.getSceneY() + range);
+		for (int x = minX; x <= maxX; x++)
 		{
-			return null;
+			for (int y = minY; y <= maxY; y++)
+			{
+				WorldPoint tile = plugin.getReachableArea().get(x, y);
+				if (tile != null && !plugin.getVisitedTiles().contains(tile))
+				{
+					renderTile(graphics, LocalPoint.fromScene(x, y, worldView), fill, border);
+				}
+			}
 		}
-
-		int playerPlane = playerLocation.getPlane();
-		int maxDistance = config.maxRenderDistance();
-
-		// Render all reachable tiles that haven't been visited
-		for (WorldPoint tile : plugin.getReachableTiles())
-		{
-			// Skip if already visited
-			if (plugin.getVisitedTiles().contains(tile))
-			{
-				continue;
-			}
-
-			// Skip if not on current plane and config says to only show current plane
-			if (config.onlyCurrentPlane() && tile.getPlane() != playerPlane)
-			{
-				continue;
-			}
-
-			// Skip if too far away
-			if (maxDistance > 0 && tile.distanceTo(playerLocation) > maxDistance)
-			{
-				continue;
-			}
-
-			// Render the tile
-			renderTile(graphics, tile);
-		}
-
 		return null;
 	}
 
-	private void renderTile(Graphics2D graphics, WorldPoint worldPoint)
+	private void renderTile(Graphics2D graphics, LocalPoint tile, Color fill, Color border)
 	{
-		LocalPoint localPoint = LocalPoint.fromWorld(client, worldPoint);
-		if (localPoint == null)
-		{
-			return;
-		}
-
-		Polygon polygon = Perspective.getCanvasTilePoly(client, localPoint);
+		Polygon polygon = Perspective.getCanvasTilePoly(client, tile);
 		if (polygon == null)
 		{
 			return;
 		}
 
-		// Fill the tile
-		if (config.fillTiles())
+		if (fill != null)
 		{
-			graphics.setColor(config.highlightColor());
+			graphics.setColor(fill);
 			graphics.fillPolygon(polygon);
 		}
-
-		// Draw border
-		if (config.showBorder())
+		if (border != null)
 		{
-			graphics.setColor(config.borderColor());
-			graphics.setStroke(new BasicStroke(config.borderWidth()));
+			graphics.setColor(border);
 			graphics.drawPolygon(polygon);
 		}
 	}
